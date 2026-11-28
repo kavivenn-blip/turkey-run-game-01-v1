@@ -108,11 +108,13 @@ export function stageShot(name, world) {
     return SCREEN_TITLE;
   }
   if (name === 'decision') {
-    // Play into the kitchen, then keep playing until the frame holds the
-    // real choice: an oven ahead, a haystack beside Pip, stamina low from
-    // sprinting clear of the farmer, and the farmer close behind. The frame
-    // is whatever the game produced; the loop only waits for it. A run that
-    // gets caught before the tableau appears is retried with a fresh seed.
+    // Run into the kitchen and wait for the hard choice to appear on
+    // screen: an oven ahead, a haystack beside Pip, stamina low from
+    // sprinting away from the farmer, and the farmer close behind. Then
+    // hide Pip in that haystack and keep stepping until Farmer Holt
+    // reaches it and starts searching, so the frame shows the search
+    // instead of just the chase. A run that ends before the search
+    // appears is retried with a fresh seed.
     for (let attempt = 0; attempt < 8; attempt += 1) {
       if (attempt > 0) {
         world.seed += 11;
@@ -120,21 +122,58 @@ export function stageShot(name, world) {
       }
       playFor(world, 60, 'strong');
       let waited = 0;
-      while (world.distance < 595 && waited < 60 * 20) {
+      let tableau = false;
+      while (world.distance < 595 && waited < 60 * 20 && !world.over) {
         world.step(STEP, autopilot(world, 'strong'));
         waited += 1;
-        if (world.over) break;
         let ovenAhead = false;
         let haystackNear = false;
         for (const entity of world.entities) {
-          if (entity.kind === KIND_OVEN && entity.x > world.turkey.x && entity.x - world.turkey.x < 340) ovenAhead = true;
-          if (entity.kind === KIND_HAYSTACK && Math.abs(entity.x - world.turkey.x) < 130) haystackNear = true;
+          if (entity.kind === KIND_OVEN && entity.x > world.turkey.x && entity.x - world.turkey.x < 900) ovenAhead = true;
+          if (entity.kind === KIND_HAYSTACK && Math.abs(entity.x - world.turkey.x) < 60) haystackNear = true;
         }
-        if (world.distance >= 450 && ovenAhead && haystackNear && world.stamina < 40 && world.farmer.gap < 13) {
-          return SCREEN_PLAY;
+        if (world.distance >= 450 && ovenAhead && haystackNear && world.stamina < 40 && world.farmer.gap < 13 && world.turkey.onGround) {
+          tableau = true;
+          break;
         }
       }
-      if (!world.over && world.distance >= 450) return SCREEN_PLAY;
+      if (!tableau) continue;
+      // The choice is on screen: Pip stands at a haystack with the oven
+      // glowing ahead of him. Hide him in that haystack now — holding
+      // DOWN and clearing every other key, because a jump, sidestep, or
+      // sprint on the same step would pull him straight back out. If the
+      // oven slips behind Pip before he hides, the tableau is gone, so
+      // abandon this attempt and try a fresh seed.
+      let hideWaited = 0;
+      let tableauLost = false;
+      while (!world.hidden && hideWaited < 60 * 10 && !world.over) {
+        const input = autopilot(world, 'strong');
+        if (world.nearestHaystack()) {
+          input.hide = true;
+          input.jump = false;
+          input.left = false;
+          input.right = false;
+          input.sprint = false;
+        }
+        world.step(STEP, input);
+        hideWaited += 1;
+        let ovenStillAhead = false;
+        for (const entity of world.entities) {
+          if (entity.kind === KIND_OVEN && entity.x > world.turkey.x) ovenStillAhead = true;
+        }
+        if (!ovenStillAhead) { tableauLost = true; break; }
+      }
+      if (tableauLost || !world.hidden || world.over) continue;
+      // Pip is hidden. Hold DOWN and nothing else until the farmer
+      // reaches the haystack and starts searching: any move, jump, or
+      // sprint would pull Pip straight back out of hiding.
+      const hideOnly = { left: false, right: false, jump: false, sprint: false, hide: true };
+      let searchWaited = 0;
+      while (world.farmer.state !== 'search' && searchWaited < 60 * 12 && !world.over) {
+        world.step(STEP, hideOnly);
+        searchWaited += 1;
+      }
+      if (world.farmer.state === 'search' && !world.over) return SCREEN_PLAY;
     }
     return SCREEN_PLAY;
   }
