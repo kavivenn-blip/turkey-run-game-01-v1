@@ -1,15 +1,23 @@
 // Pip's Pardon — the entry program for make.fun turkey-run-game-01.
-// Node 22, standard library only. It hands the game in: it copies game/
-// and screenshots/ from beside this file to /output and writes
-// /output/dossier.json with the kit's vendored library, so the judge reads
-// the screenshots and an outline of the game's own source.
+// Node 22, standard library only. It hands the game in: game/ and
+// screenshots/ are copied from beside this file into /output, and
+// /output/dossier.json is written with the kit's vendored library, so the
+// judge reads the screenshots plus an outline of the game's own source.
 //
-// Run it outside the grader with MAKEFUN_OUTPUT_DIR standing in for /output:
+// Outside the grader, MAKEFUN_OUTPUT_DIR stands in for /output:
 //   mkdir -p out && MAKEFUN_OUTPUT_DIR=out node main.ts
-// It runs twice in grading and must write the same bytes both times, so it
-// copies only the files in this repository and writes no timestamps.
+// Grading runs it twice and the bytes must match, so it copies only files
+// from this repository and writes no timestamps.
+//
+// Deliberately no chmod step: cpSync keeps the modes the files already
+// have in git (0644 for files, 0755 for folders), and writeFileSync
+// creates dossier.json 0644 under the usual umask, so every output file
+// is already readable by all users. An explicit chmod would fail in the
+// grader, where /output belongs to root while this program runs as
+// uid 65534 — that chmod was the whole run_completes failure of V1
+// (submission 01a2206c, exit 1, EPERM).
 
-import { chmodSync, cpSync, existsSync, mkdirSync, readdirSync, statSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildDossier } from './vendor/makefun-game.ts';
@@ -24,12 +32,12 @@ if (existsSync(join(here, 'screenshots'))) {
   cpSync(join(here, 'screenshots'), join(out, 'screenshots'), { recursive: true });
 }
 
-// The scorer's own caps (reference/gate.json): only text_max_bytes shapes
-// the bytes; the others refuse an entry the scorer would refuse (more than
-// 4 screenshots or one over 256 KiB; more than 993 files in game/ or 48 MiB
-// of game files, in all, or a path under game/ over 1000 bytes: game/
-// counts beside /output's own 1000-entry cap, its screenshots/ and
-// dossier.json).
+// Caps taken from the scorer's own gate.json. Only text_max_bytes changes
+// the dossier bytes; the rest mirror refusals the scorer itself would
+// make: more than 4 screenshots or any one over 256 KiB; game/ holding
+// more than 993 files or 48 MiB in total, or any path under game/ longer
+// than 1000 bytes. game/ is counted next to /output's own 1000-entry cap,
+// its screenshots/ folder, and dossier.json.
 writeFileSync(
   join(out, 'dossier.json'),
   buildDossier(out, {
@@ -40,16 +48,3 @@ writeFileSync(
     game_path_max_bytes: 1000,
   }),
 );
-
-// Every output file must be readable by all users (mode 0644, folders 0755),
-// whatever the umask of the machine that runs this was.
-function makeReadable(path) {
-  const stats = statSync(path);
-  if (stats.isDirectory()) {
-    chmodSync(path, 0o755);
-    for (const entry of readdirSync(path)) makeReadable(join(path, entry));
-  } else {
-    chmodSync(path, 0o644);
-  }
-}
-makeReadable(out);
